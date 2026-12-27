@@ -1,35 +1,43 @@
 import { useEffect, useState } from "react";
-import Map, { Source, Layer, NavigationControl } from "react-map-gl/maplibre";
+import MapCanvas, { Source, Layer, NavigationControl } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
-const boundaryFillLayer = {
-    id: "barangay-fill",
-    type: "fill",
-    paint: {
-        "fill-color": "#0ea5e9",
-        "fill-opacity": 0.12,
-    },
+const INITIAL_VIEW = {
+    longitude: 123.4439,
+    latitude: 13.0289,
+    zoom: 12,
 };
 
-const boundaryLineLayer = {
-    id: "barangay-outline",
-    type: "line",
-    paint: {
-        "line-color": "#0369a1",
-        "line-width": 1.5,
-    },
-};
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 
-const infrastructureLayer = {
-    id: "infrastructure-points",
-    type: "circle",
-    paint: {
-        "circle-radius": 6,
-        "circle-color": "#ef4444",
-        "circle-stroke-width": 1.5,
-        "circle-stroke-color": "#ffffff",
+const LAYERS = {
+    boundaryFill: {
+        id: "barangay-fill",
+        type: "fill",
+        paint: {
+            "fill-color": "#0ea5e9",
+            "fill-opacity": 0.12,
+        },
+    },
+    boundaryOutline: {
+        id: "barangay-outline",
+        type: "line",
+        paint: {
+            "line-color": "#0369a1",
+            "line-width": 1.5,
+        },
+    },
+    infrastructure: {
+        id: "infrastructure-points",
+        type: "circle",
+        paint: {
+            "circle-radius": 6,
+            "circle-color": "#ef4444",
+            "circle-stroke-width": 1.5,
+            "circle-stroke-color": "#ffffff",
+        },
     },
 };
 
@@ -38,34 +46,50 @@ export default function TanggulanMap() {
     const [infrastructure, setInfrastructure] = useState(null);
 
     useEffect(() => {
-        fetch(`${API_BASE}/api/boundaries`)
-            .then((res) => res.json())
-            .then(setBoundaries)
-            .catch((err) => console.error("Failed to load boundaries:", err));
+        const controller = new AbortController();
 
-        fetch(`${API_BASE}/api/infrastructure`)
-            .then((res) => res.json())
-            .then(setInfrastructure)
-            .catch((err) => console.error("Failed to load infrastructure:", err));
+        async function loadLayers() {
+            try {
+                const [boundaryRes, infraRes] = await Promise.all([
+                    fetch(`${API_BASE}/api/boundaries`, { signal: controller.signal }),
+                    fetch(`${API_BASE}/api/infrastructure`, { signal: controller.signal }),
+                ]);
+
+                if (boundaryRes.ok) setBoundaries(await boundaryRes.json());
+                if (infraRes.ok) setInfrastructure(await infraRes.json());
+            } catch (err) {
+                if (err.name !== "AbortError") {
+                    console.error("Failed to load map layers:", err);
+                }
+            }
+        }
+
+        loadLayers();
+        return () => controller.abort();
     }, []);
 
     return (
         <div style={{ width: "100vw", height: "100vh" }}>
-            <NavigationControl position="top-right" />
+            <MapCanvas
+                initialViewState={INITIAL_VIEW}
+                style={{ width: "100%", height: "100%" }}
+                mapStyle={MAP_STYLE}
+            >
+                <NavigationControl position="top-right" />
 
-            {boundaries && (
-                <Source id="pio-duran-boundaries" type="geojson" data={boundaries}>
-                    <Layer {...boundaryFillLayer} />
-                    <Layer {...boundaryLineLayer} />
-                </Source>
-            )}
+                {boundaries && (
+                    <Source id="pio-duran-boundaries" type="geojson" data={boundaries}>
+                        <Layer {...LAYERS.boundaryFill} />
+                        <Layer {...LAYERS.boundaryOutline} />
+                    </Source>
+                )}
 
-            {infrastructure && (
-                <Source id="pio-duran-infrastructure" type="geojson" data={infrastructure}>
-                    <Layer {...infrastructureLayer} />
-                </Source>
-            )}
-        </Map>
-    </div >
-  );
+                {infrastructure && (
+                    <Source id="pio-duran-infrastructure" type="geojson" data={infrastructure}>
+                        <Layer {...LAYERS.infrastructure} />
+                    </Source>
+                )}
+            </MapCanvas>
+        </div>
+    );
 }
