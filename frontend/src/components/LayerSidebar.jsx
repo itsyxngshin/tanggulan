@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 
 const LAYER_COLORS = {
   boundaries: "#0ea5e9",
+  localizedHazards: "#f97316",
   infrastructure: "#2563eb",
-  floodHazard: "#f97316",
   telemetry: "#10b981",
   reports: "#ec4899",
 };
@@ -24,10 +24,7 @@ export default function LayerSidebar({
   const [isOpen, setIsOpen] = useState(() => window.innerWidth >= 768);
 
   useEffect(() => {
-    const onResize = () => {
-      const mobile = window.innerWidth < 768;
-      setIsMobile(mobile);
-    };
+    const onResize = () => setIsMobile(window.innerWidth < 768);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -44,7 +41,6 @@ export default function LayerSidebar({
       [key]: { ...prev[key], opacity: parseFloat(opacity) },
     }));
 
-  // Collapsed floating pill button (default on mobile)
   if (!isOpen) {
     return (
       <button
@@ -70,7 +66,7 @@ export default function LayerSidebar({
           boxShadow: "0 4px 16px rgba(0, 0, 0, 0.3)",
         }}
       >
-        <span>☰ Layers &amp; Tools</span>
+        <span>☰ Layers & Tools</span>
         {criticalCount > 0 && (
           <span
             style={{
@@ -116,7 +112,7 @@ export default function LayerSidebar({
             Tanggulan DRR
           </h2>
           <p style={{ margin: "2px 0 0", fontSize: 11.5, color: "#94a3b8" }}>
-            Pio Duran, Albay • Hazard &amp; Telemetry
+            Pio Duran, Albay • Hazard & Telemetry
           </p>
         </div>
 
@@ -171,9 +167,69 @@ export default function LayerSidebar({
         </div>
       )}
 
+      {/* Basemap Switcher (Light / Night / Satellite) */}
+      <div style={{ marginTop: 14 }}>
+        <div
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
+            color: "#94a3b8",
+            marginBottom: 6,
+          }}
+        >
+          Basemap
+        </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: 4,
+            background: "rgba(30, 41, 59, 0.7)",
+            padding: 4,
+            borderRadius: 8,
+            border: "1px solid rgba(51, 65, 85, 0.7)",
+          }}
+        >
+          {[
+            { id: "street", label: "Light" },
+            { id: "night", label: "Night" },
+            { id: "satellite", label: "Satellite" },
+          ].map((mode) => (
+            <button
+              key={mode.id}
+              onClick={() => setBasemap(mode.id)}
+              style={{
+                padding: "6px 6px",
+                borderRadius: 6,
+                border: "none",
+                fontSize: 11.5,
+                fontWeight: 600,
+                cursor: "pointer",
+                background: basemap === mode.id ? "#0ea5e9" : "transparent",
+                color: basemap === mode.id ? "#ffffff" : "#94a3b8",
+              }}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Barangay Quick Jump */}
       <div style={{ marginTop: 14 }}>
-        <label style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", display: "block", marginBottom: 6 }}>
+        <label
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
+            color: "#94a3b8",
+            display: "block",
+            marginBottom: 6,
+          }}
+        >
           Zoom to Barangay
         </label>
         <select
@@ -204,8 +260,8 @@ export default function LayerSidebar({
         </select>
       </div>
 
-      {/* Basemap Toggle (Street / Satellite) */}
-      <div style={{ marginTop: 14 }}>
+      {/* Layer Toggles & Opacity */}
+      <div style={{ marginTop: 16 }}>
         <div
           style={{
             fontSize: 11,
@@ -213,49 +269,9 @@ export default function LayerSidebar({
             textTransform: "uppercase",
             letterSpacing: "0.05em",
             color: "#94a3b8",
-            marginBottom: 6,
+            marginBottom: 8,
           }}
         >
-          Basemap
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 6,
-            background: "rgba(30, 41, 59, 0.7)",
-            padding: 4,
-            borderRadius: 8,
-            border: "1px solid rgba(51, 65, 85, 0.7)",
-          }}
-        >
-          {[
-            { id: "street", label: "Street" },
-            { id: "satellite", label: "Satellite" },
-          ].map((mode) => (
-            <button
-              key={mode.id}
-              onClick={() => setBasemap(mode.id)}
-              style={{
-                padding: "6px 8px",
-                borderRadius: 6,
-                border: "none",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: "pointer",
-                background: basemap === mode.id ? "#0ea5e9" : "transparent",
-                color: basemap === mode.id ? "#ffffff" : "#94a3b8",
-              }}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Layer Toggles & Opacity */}
-      <div style={{ marginTop: 16 }}>
-        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 8 }}>
           Map Layers
         </div>
         {Object.entries(layers).map(([key, cfg]) => (

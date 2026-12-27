@@ -15,6 +15,7 @@ const BASEMAP_STYLES = {
     night: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
     satellite: {
         version: 8,
+        glyphs: "https://tiles.basemaps.cartocdn.com/fonts/{fontstack}/{range}.pbf",
         sources: {
             "esri-satellite": {
                 type: "raster",
@@ -112,6 +113,25 @@ export default function TanggulanMap() {
         [boundaries]
     );
 
+    const barangayLabels = useMemo(() => {
+        if (!boundaries?.features?.length) return null;
+        return {
+            type: "FeatureCollection",
+            features: boundaries.features
+                .filter((f) => f.properties.centroid_lon && f.properties.centroid_lat)
+                .map((f) => ({
+                    type: "Feature",
+                    geometry: {
+                        type: "Point",
+                        coordinates: [Number(f.properties.centroid_lon), Number(f.properties.centroid_lat)],
+                    },
+                    properties: {
+                        name: f.properties.name,
+                    },
+                })),
+        };
+    }, [boundaries]);
+
     const criticalCount = useMemo(
         () => telemetry?.features?.filter((f) => f.properties.alert_level === "CRITICAL").length || 0,
         [telemetry]
@@ -203,6 +223,32 @@ export default function TanggulanMap() {
                             paint={{
                                 "line-color": isDark ? "#38bdf8" : "#0369a1",
                                 "line-width": 1.8,
+                            }}
+                        />
+                    </Source>
+                )}
+
+                {/* Permanent Barangay Nameplates (visible when zoomed into vicinity) */}
+                {barangayLabels && layers.boundaries.visible && (
+                    <Source id="barangay-label-points" type="geojson" data={barangayLabels}>
+                        <Layer
+                            id="barangay-labels"
+                            type="symbol"
+                            minzoom={12.5}
+                            layout={{
+                                "text-field": ["upcase", ["get", "name"]],
+                                "text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
+                                "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10, 15, 13.5],
+                                "text-letter-spacing": 0.06,
+                                "text-max-width": 10,
+                                "text-allow-overlap": false,
+                                "text-padding": 4,
+                            }}
+                            paint={{
+                                "text-color": isDark ? "#f8fafc" : "#0c4a6e",
+                                "text-halo-color": isDark ? "rgba(15, 23, 42, 0.92)" : "rgba(255, 255, 255, 0.92)",
+                                "text-halo-width": 2,
+                                "text-halo-blur": 0.5,
                             }}
                         />
                     </Source>
