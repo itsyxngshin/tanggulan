@@ -31,6 +31,166 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 
 engine = create_engine(os.getenv("DATABASE_URL"), pool_pre_ping=True)
 
+MDRRMO_PIN = os.getenv("MDRRMO_PIN", "2026-MDRRMO")
+BARANGAY_PIN = os.getenv("BARANGAY_PIN", "2026-BRGY")
+
+
+class PinAuthRequest(BaseModel):
+    pin: str
+    barangay: Optional[str] = None
+
+
+class EvacuateRequest(BaseModel):
+    start_lat: float
+    start_lon: float
+
+
+# --- Role-Based PIN Verification ---
+@app.post("/api/auth/verify-pin")
+def verify_pin(payload: PinAuthRequest):
+    pin = payload.pin.strip()
+    if pin == MDRRMO_PIN:
+        return {"authorized": True, "role": "MDRRMO", "barangay": "ALL"}
+    if pin == BARANGAY_PIN:
+        if not payload.barangay:
+            raise HTTPException(status_code=400, detail="Please select your barangay.")
+        return {"authorized": True, "role": "BARANGAY", "barangay": payload.barangay}
+    raise HTTPException(status_code=401, detail="Invalid LGU / Barangay PIN.")
+
+
+# --- Roads, Rivers & Natural Features (for Satellite Mode & Bottom Panel) ---
+@app.get("/api/features")
+def get_natural_features(response: Response):
+    response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
+    sql = text("""
+        SELECT jsonb_build_object(
+            'type', 'FeatureCollection',
+            'features', COALESCE(jsonb_agg(
+                jsonb_build_object(
+                    'type', 'Feature',
+                    'geometry', extensions.ST_AsGeoJSON(geom, 5)::jsonb,
+                    'properties', jsonb_build_object(
+                        'osm_id', osm_id,
+                        'name', name,
+                        'category', category,
+                        'sub_type', sub_type,
+                        'elevation_m', elevation_m,
+                        'length_km', CASE
+                            WHEN extensions.ST_GeometryType(geom) = 'ST_LineString'
+                            THEN ROUND((extensions.ST_Length(geom::extensions.geography) / 1000.0)::numeric, 2)
+                            ELSE NULL
+                        END
+                    )
+                )
+            ), '[]'::jsonb)
+        ) AS geojson
+        FROM public.pio_duran_features;
+    """)
+    with engine.connect() as conn:
+        return conn.execute(sql).scalar()
+
+
+# --- Barangay Public Profile (Area + Population + Topography) ---
+@app.get("/api/barangay-profile/{name}")
+def get_barangay_profile(name: str):
+    sql = text("""
+        SELECT
+            b.name,
+            ROUND((extensions.ST_Area(b.geom::extensions.geography) / 1000000.0)::numeric, 2) AS area_sqkm,
+            p.population_2020,
+            COALESCE(p.terrain_type, 'Albay Coastal / Upland Terrain') AS terrain_type,
+            COALESCE(p.elevation_range, 'Data pending NAMRIA DEM') AS elevation_range,
+            p.notes,
+            (SELECT COUNT(*) FROM public.localized_hazards h WHERE LOWER(h.barangay) = LOWER(b.name)) AS hazard_count,
+            (SELECT COUNT(*) FROM public.field_reports r WHERE LOWER(r.barangay) = LOWER(b.name)) AS report_count
+        FROM public.pio_duran_boundaries b
+        LEFT JOIN public.barangay_profiles p ON LOWER(p.barangay_name) = LOWER(b.name)
+        WHERE LOWER(b.name) = LOWER(:bname)
+        LIMIT 1;
+    """)
+    with engine.connect() as conn:
+        row = conn.execute(sql, {"bname": name}).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Barangay not found")
+    return dict(row)
+
+
+# --- Hazard-Aware Evacuation Route Optimization (OSRM + PostGIS) ---
+@app.post("/api/evacuate")
+async def compute_safe_evacuation_route(req: EvacuateRequest):
+    # 1. Find top 4 nearest evacuation centers (schools/townhalls/civic) NOT inside a HIGH-risk hazard zone
+    sql_centers = text("""
+        SELECT
+            i.name,
+            i.amenity_type,
+            extensions.ST_X(i.geom) AS lon,
+            extensions.ST_Y(i.geom) AS lat,
+            ROUND(extensions.ST_Distance(
+                i.geom::extensions.geography,
+                extensions.ST_SetSRID(extensions.ST_MakePoint(:lon, :lat), 4326)::extensions.geography
+            )::numeric, 0) AS straight_m
+        FROM public.pio_duran_infrastructure i
+        WHERE i.amenity_type IN ('school', 'townhall', 'civic', 'hospital')
+          AND NOT EXISTS (
+              SELECT 1 FROM public.localized_hazards h
+              WHERE h.risk_level = 'HIGH'
+                AND extensions.ST_DWithin(i.geom::extensions.geography, h.geom::extensions.geography, h.radius_m)
+          )
+        ORDER BY straight_m ASC
+        LIMIT 4;
+    """)
+    with engine.connect() as conn:
+        centers = conn.execute(sql_centers, {"lat": req.start_lat, "lon": req.start_lon}).mappings().all()
+
+    if not centers:
+        raise HTTPException(status_code=404, detail="No safe evacuation centers found nearby.")
+
+    best_option = None
+    async with httpx.AsyncClient(timeout=15) as client:
+        for center in centers:
+            osrm_url = (
+                f"https://router.project-osrm.org/route/v1/driving/"
+                f"{req.start_lon},{req.start_lat};{center['lon']},{center['lat']}"
+                f"?overview=full&geometries=geojson&alternatives=true"
+            )
+            r = await client.get(osrm_url)
+            if not r.is_success:
+                continue
+            for route in r.json().get("routes", []):
+                # 2. Check if this road polyline intersects any localized hazard zone in PostGIS
+                check_sql = text("""
+                    SELECT COUNT(*) FROM public.localized_hazards h
+                    WHERE extensions.ST_Intersects(
+                        extensions.ST_SetSRID(extensions.ST_GeomFromGeoJSON(:route_geom), 4326),
+                        extensions.ST_Buffer(h.geom::extensions.geography, h.radius_m)::extensions.geometry
+                    );
+                """)
+                import json
+                with engine.connect() as conn:
+                    hazard_hits = conn.execute(check_sql, {"route_geom": json.dumps(route["geometry"])}).scalar()
+
+                candidate = {
+                    "destination_name": center["name"],
+                    "destination_type": center["amenity_type"],
+                    "destination_coords": [center["lon"], center["lat"]],
+                    "distance_km": round(route["distance"] / 1000.0, 2),
+                    "duration_min": max(1, round(route["duration"] / 60.0)),
+                    "hazard_intersections": int(hazard_hits),
+                    "safety_status": "SAFE ROUTE" if hazard_hits == 0 else f"CAUTION ({hazard_hits} hazard zone crossed)",
+                    "geometry": route["geometry"],
+                }
+
+                # Prioritize 0 hazard intersections first, then shortest duration
+                if best_option is None or (
+                    (candidate["hazard_intersections"], candidate["duration_min"])
+                    < (best_option["hazard_intersections"], best_option["duration_min"])
+                ):
+                    best_option = candidate
+
+    if not best_option:
+        raise HTTPException(status_code=502, detail="Routing service unavailable. Try again.")
+    return best_option
+
 
 # --- Pydantic Models ---
 class LocalizedHazardCreate(BaseModel):

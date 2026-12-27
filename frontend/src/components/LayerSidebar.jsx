@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 const LAYER_COLORS = {
   boundaries: "#0ea5e9",
   localizedHazards: "#f97316",
+  naturalFeatures: "#eab308",
   infrastructure: "#2563eb",
   telemetry: "#10b981",
   reports: "#ec4899",
@@ -19,6 +20,10 @@ export default function LayerSidebar({
   onStartReportPin,
   onStartHazardPin,
   onOpenPortal,
+  onEvacuateGPS,
+  evacuating = false,
+  authSession,
+  onLogout,
   pendingReportCount = 0,
   apiBase,
   criticalCount,
@@ -94,11 +99,11 @@ export default function LayerSidebar({
         top: 12,
         left: 12,
         zIndex: 20,
-        width: isMobile ? "calc(100vw - 24px)" : 300,
-        maxWidth: 320,
+        width: isMobile ? "calc(100vw - 24px)" : 304,
+        maxWidth: 325,
         maxHeight: isMobile ? "82vh" : "93vh",
         overflowY: "auto",
-        background: "rgba(15, 23, 42, 0.88)",
+        background: "rgba(15, 23, 42, 0.9)",
         backdropFilter: "blur(12px)",
         color: "#f8fafc",
         padding: 16,
@@ -151,6 +156,42 @@ export default function LayerSidebar({
         </div>
       </div>
 
+      {/* Authorized Session Pill */}
+      {authSession && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: "6px 10px",
+            borderRadius: 8,
+            background: "rgba(16, 185, 129, 0.14)",
+            border: "1px solid rgba(16, 185, 129, 0.35)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            fontSize: 11.5,
+            color: "#34d399",
+          }}
+        >
+          <span>
+            Unlocked: <b>{authSession.role === "MDRRMO" ? "LGU MDRRMO" : `Brgy. ${authSession.barangay}`}</b>
+          </span>
+          <button
+            onClick={onLogout}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#94a3b8",
+              fontSize: 11,
+              cursor: "pointer",
+              textDecoration: "underline",
+            }}
+          >
+            Lock
+          </button>
+        </div>
+      )}
+
+      {/* Critical Alert Banner */}
       {criticalCount > 0 && (
         <div
           style={{
@@ -160,15 +201,39 @@ export default function LayerSidebar({
             borderRadius: 8,
             fontSize: 12,
             fontWeight: 600,
-            marginTop: 12,
+            marginTop: 10,
           }}
         >
           ⚠ {criticalCount} station(s) at CRITICAL threshold
         </div>
       )}
 
+      {/* Emergency Evacuation Route CTA */}
+      <button
+        onClick={() => {
+          onEvacuateGPS();
+          if (isMobile) setIsOpen(false);
+        }}
+        disabled={evacuating}
+        style={{
+          width: "100%",
+          marginTop: 12,
+          padding: "10px 12px",
+          background: "linear-gradient(135deg, #059669, #10b981)",
+          color: "#fff",
+          border: "none",
+          borderRadius: 9,
+          fontSize: 12.5,
+          fontWeight: 700,
+          cursor: "pointer",
+          boxShadow: "0 4px 12px rgba(16, 185, 129, 0.3)",
+        }}
+      >
+        {evacuating ? "Computing Safe Route..." : "Find Safe Evacuation Route (GPS)"}
+      </button>
+
       {/* Basemap Switcher */}
-      <div style={{ marginTop: 14 }}>
+      <div style={{ marginTop: 12 }}>
         <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 6 }}>
           Basemap
         </div>
@@ -209,7 +274,7 @@ export default function LayerSidebar({
       </div>
 
       {/* Barangay Quick Jump */}
-      <div style={{ marginTop: 14 }}>
+      <div style={{ marginTop: 12 }}>
         <label style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", display: "block", marginBottom: 6 }}>
           Zoom to Barangay
         </label>
@@ -242,8 +307,8 @@ export default function LayerSidebar({
       </div>
 
       {/* Layer Toggles */}
-      <div style={{ marginTop: 14 }}>
-        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 8 }}>
+      <div style={{ marginTop: 12 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 7 }}>
           Map Layers
         </div>
         {Object.entries(layers).map(([key, cfg]) => (
@@ -294,7 +359,7 @@ export default function LayerSidebar({
       </div>
 
       {/* Primary Actions */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
         <button
           onClick={() => {
             onStartReportPin();
@@ -330,7 +395,7 @@ export default function LayerSidebar({
             cursor: "pointer",
           }}
         >
-          + Plot Localized Hazard Zone
+          {authSession ? "+ Plot Localized Hazard Zone" : "🔒 Plot Localized Hazard Zone"}
         </button>
 
         <button
@@ -353,7 +418,7 @@ export default function LayerSidebar({
             gap: 8,
           }}
         >
-          <span>Management Portal</span>
+          <span>{authSession ? "Management Portal" : "🔒 Management Portal"}</span>
           {pendingReportCount > 0 && (
             <span
               style={{
