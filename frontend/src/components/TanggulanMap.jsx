@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import maplibregl from "maplibre-gl";
+import { addProtocol, removeProtocol } from "maplibre-gl";
 import { Protocol } from "pmtiles";
 import MapCanvas, { Source, Layer, NavigationControl, Popup } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -56,8 +56,8 @@ export default function TanggulanMap() {
     // Register PMTiles protocol once
     useEffect(() => {
         const protocol = new Protocol();
-        maplibregl.addProtocol("pmtiles", protocol.tile);
-        return () => maplibregl.removeProtocol("pmtiles");
+        addProtocol("pmtiles", protocol.tile);
+        return () => removeProtocol("pmtiles");
     }, []);
 
     const loadAllData = async (signal) => {
