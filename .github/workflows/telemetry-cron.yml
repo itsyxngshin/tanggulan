@@ -1,0 +1,16 @@
+
+name: Ingest Pio Duran Telemetry
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  ping-telemetry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger FastAPI telemetry ingestion
+        run: |
+          curl -f -X GET "${{ secrets.TANGGULAN_API_URL }}/api/cron/ingest-telemetry" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
