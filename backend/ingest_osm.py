@@ -1,50 +1,57 @@
-from shapely.geometry import Point, MultiPolygon, Polygon, shape
+import os
+import requests
+import geopandas as gpd
+from shapely.geometry import MultiPolygon, Polygon, shape
+from sqlalchemy import create_engine
+from dotenv import load_dotenv
+
+load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"options": "-csearch_path=public,extensions"},
+)
+
+# Official PSA/NAMRIA barangay GeoJSON for Pio Duran, Albay (PSGC: 0500513000)
+URLS = [
+    "https://raw.githubusercontent.com/faeldon/philippines-json-maps/master/latest/geojson/municities/medres/bgysubmuns-municity-0500513000.0.01.json",
+    "https://raw.githubusercontent.com/faeldon/philippines-json-maps/master/latest/geojson/municities/medres/bgysubmuns-municity-500513000.0.01.json",
+    "https://raw.githubusercontent.com/faeldon/philippines-json-maps/master/2023/geojson/municities/medres/bgysubmuns-municity-0500513000.0.01.json",
+]
+
 
 def ingest_boundaries():
-    # Try structured municipal search first, then free-text fallback
-    queries = [
-        {"city": "Pio Duran", "state": "Albay", "country": "Philippines", "format": "json", "polygon_geojson": 1},
-        {"q": "Pio Duran, Albay", "format": "json", "polygon_geojson": 1, "limit": 5},
-    ]
+    geojson = None
+    for url in URLS:
+        print(f"Trying {url}...", flush=True)
+        resp = requests.get(url, timeout=30)
+        if resp.ok:
+            geojson = resp.json()
+            break
+
+    if not geojson:
+        print("ERROR: Could not fetch Pio Duran PSGC GeoJSON.", flush=True)
+        return
 
     records = []
-    for params in queries:
-        resp = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params=params,
-            headers=HEADERS,
-            timeout=30,
-        )
-        resp.raise_for_status()
-        results = resp.json()
-        print(f"Nominatim returned {len(results)} result(s) for {params.get('city') or params.get('q')}")
+    for idx, feat in enumerate(geojson.get("features", []), start=1):
+        props = feat.get("properties", {})
+        geom = shape(feat["geometry"])
+        if isinstance(geom, Polygon):
+            geom = MultiPolygon([geom])
 
-        for item in results:
-            display = item.get("display_name", "")
-            geojson = item.get("geojson")
-            gtype = geojson.get("type") if geojson else None
-            print(f"  -> {display} | type={gtype}")
+        # Extract official PSGC barangay name & numeric code
+        name = props.get("adm4_en") or props.get("ADM4_EN") or props.get("name") or f"Barangay {idx}"
+        psgc = props.get("adm4_psgc") or props.get("ADM4_PCODE") or str(4516000 + idx)
+        numeric_id = int("".join(filter(str.isdigit, str(psgc))) or (4516000 + idx))
 
-            if gtype not in ("Polygon", "MultiPolygon"):
-                continue
-            geom = shape(geojson)
-            if isinstance(geom, Polygon):
-                geom = MultiPolygon([geom])
-
-            records.append({
-                "osm_id": int(item["osm_id"]),
-                "name": "Pio Duran",
-                "admin_level": 6,
-                "geom": geom,
-            })
-            break
-
-        if records:
-            break
-
-    if not records:
-        print("ERROR: Nominatim returned no Polygon/MultiPolygon for Pio Duran.")
-        return
+        records.append({
+            "osm_id": numeric_id,
+            "name": name.strip(),
+            "admin_level": 10,
+            "geom": geom,
+        })
 
     gdf = gpd.GeoDataFrame(records, geometry="geom", crs="EPSG:4326")
     gdf.to_postgis(
@@ -54,4 +61,9 @@ def ingest_boundaries():
         if_exists="replace",
         index=False,
     )
-    print("SUCCESS: Replaced pio_duran_boundaries with Pio Duran.")
+    print(f"SUCCESS: Loaded {len(gdf)} official NAMRIA/PSA barangays for Pio Duran:", flush=True)
+    print(", ".join(sorted(r["name"] for r in records)), flush=True)
+
+
+if __name__ == "__main__":
+    ingest_boundaries()

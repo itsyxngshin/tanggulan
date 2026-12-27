@@ -6,8 +6,9 @@ from typing import Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
@@ -26,11 +27,23 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 engine = create_engine(os.getenv("DATABASE_URL"), pool_pre_ping=True)
 
 
 # --- Pydantic Models ---
+class LocalizedHazardCreate(BaseModel):
+    title: str
+    barangay: Optional[str] = ""
+    hazard_type: str  # 'flood' | 'landslide' | 'storm_surge' | 'fault'
+    risk_level: str = "HIGH"  # 'LOW' | 'MODERATE' | 'HIGH'
+    radius_m: int = 250
+    notes: Optional[str] = ""
+    latitude: float
+    longitude: float
+
+
 class FieldReportCreate(BaseModel):
     reporter_name: str
     barangay: Optional[str] = ""
@@ -54,20 +67,24 @@ def health_check():
 
 # --- Module 1: Boundaries & Infrastructure ---
 @app.get("/api/boundaries")
-def get_boundaries():
+def get_boundaries(response: Response):
+    response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
     sql = text("""
         SELECT jsonb_build_object(
             'type', 'FeatureCollection',
             'features', COALESCE(jsonb_agg(
                 jsonb_build_object(
                     'type', 'Feature',
-                    'geometry', extensions.ST_AsGeoJSON(geom)::jsonb,
+                    'geometry', extensions.ST_AsGeoJSON(
+                        extensions.ST_SimplifyPreserveTopology(geom, 0.0001),
+                        5
+                    )::jsonb,
                     'properties', jsonb_build_object(
                         'osm_id', osm_id,
                         'name', name,
                         'admin_level', admin_level,
-                        'centroid_lon', extensions.ST_X(extensions.ST_Centroid(geom)),
-                        'centroid_lat', extensions.ST_Y(extensions.ST_Centroid(geom))
+                        'centroid_lon', ROUND(extensions.ST_X(extensions.ST_Centroid(geom))::numeric, 5),
+                        'centroid_lat', ROUND(extensions.ST_Y(extensions.ST_Centroid(geom))::numeric, 5)
                     )
                 )
             ), '[]'::jsonb)
@@ -79,14 +96,15 @@ def get_boundaries():
 
 
 @app.get("/api/infrastructure")
-def get_infrastructure():
+def get_infrastructure(response: Response):
+    response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
     sql = text("""
         SELECT jsonb_build_object(
             'type', 'FeatureCollection',
             'features', COALESCE(jsonb_agg(
                 jsonb_build_object(
                     'type', 'Feature',
-                    'geometry', extensions.ST_AsGeoJSON(geom)::jsonb,
+                    'geometry', extensions.ST_AsGeoJSON(geom, 5)::jsonb,
                     'properties', jsonb_build_object(
                         'osm_id', osm_id,
                         'name', name,
@@ -101,9 +119,58 @@ def get_infrastructure():
         return conn.execute(sql).scalar()
 
 
+# --- Module 2: Localized Hazard Zones (PostGIS ST_Buffer) ---
+@app.get("/api/hazards")
+def get_localized_hazards():
+    sql = text("""
+        SELECT jsonb_build_object(
+            'type', 'FeatureCollection',
+            'features', COALESCE(jsonb_agg(
+                jsonb_build_object(
+                    'type', 'Feature',
+                    'geometry', extensions.ST_AsGeoJSON(
+                        extensions.ST_Buffer(geom::extensions.geography, radius_m)::extensions.geometry,
+                        5
+                    )::jsonb,
+                    'properties', jsonb_build_object(
+                        'id', id,
+                        'title', title,
+                        'barangay', barangay,
+                        'hazard_type', hazard_type,
+                        'risk_level', risk_level,
+                        'radius_m', radius_m,
+                        'notes', notes
+                    )
+                )
+            ), '[]'::jsonb)
+        ) AS geojson
+        FROM public.localized_hazards;
+    """)
+    with engine.connect() as conn:
+        return conn.execute(sql).scalar()
+
+
+@app.post("/api/hazards")
+def create_localized_hazard(hazard: LocalizedHazardCreate):
+    sql = text("""
+        INSERT INTO public.localized_hazards
+            (title, barangay, hazard_type, risk_level, radius_m, notes, geom)
+        VALUES
+            (:title, :barangay, :hazard_type, :risk_level, :radius_m, :notes,
+             extensions.ST_SetSRID(extensions.ST_MakePoint(:lon, :lat), 4326))
+        RETURNING id;
+    """)
+    with engine.begin() as conn:
+        new_id = conn.execute(sql, {
+            **hazard.model_dump(exclude={"latitude", "longitude"}),
+            "lat": hazard.latitude,
+            "lon": hazard.longitude,
+        }).scalar()
+    return {"id": new_id, "status": "created"}
+
+
 # --- Module 3: Live Weather & Telemetry (Cron + GeoJSON) ---
 def compute_alert_level(rainfall_mm_hr: float, water_level_m: float) -> str:
-    # PAGASA-aligned rainfall thresholds (mm/hr) & local river thresholds
     if rainfall_mm_hr >= 30.0 or water_level_m >= 3.5:
         return "CRITICAL"
     if rainfall_mm_hr >= 15.0 or water_level_m >= 2.0:
@@ -116,7 +183,6 @@ async def ingest_telemetry(authorization: Optional[str] = Header(default=None)):
     if CRON_SECRET and authorization != f"Bearer {CRON_SECRET}":
         raise HTTPException(status_code=401, detail="Unauthorized cron call")
 
-    # Pull live hourly rainfall from Open-Meteo for Pio Duran (zero-key fallback alongside DOST-ASTI/PAGASA)
     stations = [
         {"id": "PD-POB-01", "name": "Pio Duran Poblacion AWS", "type": "weather_station", "lat": 13.0289, "lon": 123.4439},
         {"id": "PD-PORT-02", "name": "Pio Duran Port Tide/Rain", "type": "water_level", "lat": 13.0235, "lon": 123.4412},
@@ -166,7 +232,7 @@ def get_latest_telemetry():
             'features', COALESCE(jsonb_agg(
                 jsonb_build_object(
                     'type', 'Feature',
-                    'geometry', extensions.ST_AsGeoJSON(geom)::jsonb,
+                    'geometry', extensions.ST_AsGeoJSON(geom, 5)::jsonb,
                     'properties', jsonb_build_object(
                         'station_id', station_id,
                         'station_name', station_name,
@@ -194,7 +260,7 @@ def get_field_reports():
             'features', COALESCE(jsonb_agg(
                 jsonb_build_object(
                     'type', 'Feature',
-                    'geometry', extensions.ST_AsGeoJSON(geom)::jsonb,
+                    'geometry', extensions.ST_AsGeoJSON(geom, 5)::jsonb,
                     'properties', jsonb_build_object(
                         'id', id,
                         'reporter_name', reporter_name,
