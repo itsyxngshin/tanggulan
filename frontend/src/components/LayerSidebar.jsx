@@ -1,3 +1,13 @@
+import { useEffect, useState } from "react";
+
+const LAYER_COLORS = {
+  boundaries: "#0ea5e9",
+  infrastructure: "#2563eb",
+  floodHazard: "#f97316",
+  telemetry: "#10b981",
+  reports: "#ec4899",
+};
+
 export default function LayerSidebar({
   layers,
   setLayers,
@@ -8,6 +18,18 @@ export default function LayerSidebar({
   apiBase,
   criticalCount,
 }) {
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
+  const [isOpen, setIsOpen] = useState(() => window.innerWidth >= 768);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = window.innerWidth < 768;
+      setIsMobile(mobile);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   const toggleLayer = (key) =>
     setLayers((prev) => ({
       ...prev,
@@ -20,120 +42,253 @@ export default function LayerSidebar({
       [key]: { ...prev[key], opacity: parseFloat(opacity) },
     }));
 
+  // Collapsed floating pill button (default on mobile)
+  if (!isOpen) {
+    return (
+      <button
+        onClick={() => setIsOpen(true)}
+        style={{
+          position: "absolute",
+          top: 12,
+          left: 12,
+          zIndex: 20,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "10px 14px",
+          background: "rgba(15, 23, 42, 0.9)",
+          backdropFilter: "blur(10px)",
+          color: "#f8fafc",
+          border: "1px solid rgba(148, 163, 184, 0.25)",
+          borderRadius: 999,
+          fontFamily: "system-ui, -apple-system, sans-serif",
+          fontSize: 13,
+          fontWeight: 600,
+          cursor: "pointer",
+          boxShadow: "0 4px 16px rgba(0, 0, 0, 0.3)",
+        }}
+      >
+        <span>☰ Layers &amp; Tools</span>
+        {criticalCount > 0 && (
+          <span
+            style={{
+              background: "#dc2626",
+              color: "#fff",
+              fontSize: 11,
+              padding: "2px 6px",
+              borderRadius: 999,
+            }}
+          >
+            {criticalCount}
+          </span>
+        )}
+      </button>
+    );
+  }
+
   return (
     <aside
       style={{
         position: "absolute",
         top: 12,
         left: 12,
-        zIndex: 10,
-        width: 290,
-        maxHeight: "92vh",
+        zIndex: 20,
+        width: isMobile ? "calc(100vw - 24px)" : 300,
+        maxWidth: 320,
+        maxHeight: isMobile ? "78vh" : "92vh",
         overflowY: "auto",
-        background: "rgba(15, 23, 42, 0.92)",
+        background: "rgba(15, 23, 42, 0.88)",
+        backdropFilter: "blur(12px)",
         color: "#f8fafc",
         padding: 16,
-        borderRadius: 10,
-        fontFamily: "system-ui, sans-serif",
-        boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+        borderRadius: 14,
+        border: "1px solid rgba(148, 163, 184, 0.2)",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+        boxShadow: "0 12px 32px rgba(0, 0, 0, 0.4)",
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Tanggulan DRR</h2>
-        <button
-          onClick={onResetView}
-          style={{ fontSize: 12, padding: "4px 8px", cursor: "pointer" }}
-        >
-          Reset View
-        </button>
-      </div>
-      <p style={{ margin: "4px 0 12px", fontSize: 12, color: "#94a3b8" }}>
-        Pio Duran, Albay — Hazard & Telemetry
-      </p>
+      {/* Header */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, letterSpacing: "-0.01em" }}>
+            Tanggulan DRR
+          </h2>
+          <p style={{ margin: "2px 0 0", fontSize: 11.5, color: "#94a3b8" }}>
+            Pio Duran, Albay • Hazard &amp; Telemetry
+          </p>
+        </div>
 
+        <div style={{ display: "flex", gap: 6 }}>
+          <button
+            onClick={onResetView}
+            title="Reset map to Pio Duran"
+            style={{
+              fontSize: 11.5,
+              padding: "5px 8px",
+              background: "rgba(51, 65, 85, 0.8)",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148, 163, 184, 0.2)",
+              borderRadius: 6,
+              cursor: "pointer",
+            }}
+          >
+            Reset
+          </button>
+          <button
+            onClick={() => setIsOpen(false)}
+            title="Collapse sidebar"
+            style={{
+              fontSize: 13,
+              padding: "4px 9px",
+              background: "rgba(51, 65, 85, 0.8)",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148, 163, 184, 0.2)",
+              borderRadius: 6,
+              cursor: "pointer",
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {/* Critical Alert Banner */}
       {criticalCount > 0 && (
         <div
           style={{
-            background: "#dc2626",
+            background: "rgba(220, 38, 38, 0.9)",
+            border: "1px solid #f87171",
             padding: "8px 10px",
-            borderRadius: 6,
+            borderRadius: 8,
             fontSize: 12,
             fontWeight: 600,
-            marginBottom: 12,
+            marginTop: 12,
           }}
         >
-          ALERT: {criticalCount} station(s) at CRITICAL threshold
+          ⚠ {criticalCount} station(s) at CRITICAL threshold
         </div>
       )}
 
-      {/* Barangay Search / Zoom */}
-      <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
-        Zoom to Barangay
-      </label>
-      <select
-        onChange={(e) => onSelectBarangay(e.target.value)}
-        defaultValue=""
-        style={{ width: "100%", padding: 6, borderRadius: 6, marginBottom: 14 }}
-      >
-        <option value="" disabled>
-          Select a barangay...
-        </option>
-        {barangays.map((b) => (
-          <option key={b.osm_id} value={b.osm_id}>
-            {b.name}
+      {/* Barangay Quick Jump */}
+      <div style={{ marginTop: 14 }}>
+        <label style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", display: "block", marginBottom: 6 }}>
+          Zoom to Barangay
+        </label>
+        <select
+          onChange={(e) => {
+            onSelectBarangay(e.target.value);
+            if (isMobile) setIsOpen(false);
+          }}
+          defaultValue=""
+          style={{
+            width: "100%",
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "#1e293b",
+            color: "#f8fafc",
+            border: "1px solid #334155",
+            fontSize: 13,
+            outline: "none",
+          }}
+        >
+          <option value="" disabled>
+            Select a barangay...
           </option>
-        ))}
-      </select>
+          {barangays.map((b) => (
+            <option key={b.osm_id} value={b.osm_id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+      </div>
 
       {/* Layer Toggles & Opacity */}
-      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Map Layers</div>
-      {Object.entries(layers).map(([key, cfg]) => (
-        <div key={key} style={{ marginBottom: 10, paddingBottom: 8, borderBottom: "1px solid #334155" }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
-            <input type="checkbox" checked={cfg.visible} onChange={() => toggleLayer(key)} />
-            <span>{cfg.label}</span>
-          </label>
-          {cfg.visible && cfg.hasOpacity && (
-            <input
-              type="range"
-              min="0.1"
-              max="1"
-              step="0.05"
-              value={cfg.opacity}
-              onChange={(e) => setOpacity(key, e.target.value)}
-              style={{ width: "100%", marginTop: 4 }}
-            />
-          )}
+      <div style={{ marginTop: 16 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 8 }}>
+          Map Layers
         </div>
-      ))}
+        {Object.entries(layers).map(([key, cfg]) => (
+          <div
+            key={key}
+            style={{
+              marginBottom: 8,
+              padding: "8px 10px",
+              borderRadius: 8,
+              background: "rgba(30, 41, 59, 0.65)",
+              border: "1px solid rgba(51, 65, 85, 0.7)",
+            }}
+          >
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={cfg.visible}
+                onChange={() => toggleLayer(key)}
+                style={{ accentColor: LAYER_COLORS[key] || "#0ea5e9" }}
+              />
+              <span
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: "50%",
+                  background: LAYER_COLORS[key] || "#94a3b8",
+                  flexShrink: 0,
+                }}
+              />
+              <span style={{ flex: 1 }}>{cfg.label}</span>
+            </label>
+            {cfg.visible && cfg.hasOpacity && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                <span style={{ fontSize: 10.5, color: "#94a3b8" }}>Opacity</span>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="1"
+                  step="0.05"
+                  value={cfg.opacity}
+                  onChange={(e) => setOpacity(key, e.target.value)}
+                  style={{ flex: 1, accentColor: LAYER_COLORS[key] || "#0ea5e9" }}
+                />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
 
-      {/* Field Reporting & Export Actions */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+      {/* Actions */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
         <button
-          onClick={onOpenReportModal}
+          onClick={() => {
+            onOpenReportModal();
+            if (isMobile) setIsOpen(false);
+          }}
           style={{
-            padding: "9px 12px",
-            background: "#0ea5e9",
+            padding: "10px 12px",
+            background: "linear-gradient(135deg, #0284c7, #0ea5e9)",
             color: "#fff",
             border: "none",
-            borderRadius: 6,
+            borderRadius: 8,
+            fontSize: 13,
             fontWeight: 600,
             cursor: "pointer",
+            boxShadow: "0 4px 12px rgba(14, 165, 233, 0.3)",
           }}
         >
           + Submit Field Report
         </button>
+
         <div style={{ display: "flex", gap: 8 }}>
           <a
             href={`${apiBase}/api/reports/export.csv`}
             style={{
               flex: 1,
               textAlign: "center",
-              padding: "7px 8px",
-              background: "#334155",
-              color: "#fff",
-              borderRadius: 6,
+              padding: "8px",
+              background: "rgba(51, 65, 85, 0.85)",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148, 163, 184, 0.2)",
+              borderRadius: 8,
               fontSize: 12,
+              fontWeight: 500,
               textDecoration: "none",
             }}
           >
@@ -143,12 +298,13 @@ export default function LayerSidebar({
             onClick={() => window.print()}
             style={{
               flex: 1,
-              padding: "7px 8px",
-              background: "#334155",
-              color: "#fff",
-              border: "none",
-              borderRadius: 6,
+              padding: "8px",
+              background: "rgba(51, 65, 85, 0.85)",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148, 163, 184, 0.2)",
+              borderRadius: 8,
               fontSize: 12,
+              fontWeight: 500,
               cursor: "pointer",
             }}
           >
