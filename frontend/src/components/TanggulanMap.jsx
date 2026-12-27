@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addProtocol, removeProtocol } from "maplibre-gl";
+import { addProtocol, removeProtocol, setWorkerUrl } from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-csp-worker.js?url";
 import { Protocol } from "pmtiles";
 import MapCanvas, { Source, Layer, NavigationControl, Popup } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import LayerSidebar from "./LayerSidebar";
 import ReportModal from "./ReportModal";
+
+setWorkerUrl(maplibreWorkerUrl);
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
 const NOAH_FLOOD_PMTILES = import.meta.env.VITE_NOAH_FLOOD_PMTILES || "";
