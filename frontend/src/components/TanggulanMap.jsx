@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { addProtocol, removeProtocol } from "maplibre-gl";
 import { addProtocol, removeProtocol, setWorkerUrl } from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-csp-worker.js?url";
 import { Protocol } from "pmtiles";
