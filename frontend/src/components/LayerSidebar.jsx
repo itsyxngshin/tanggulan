@@ -11,6 +11,8 @@ const LAYER_COLORS = {
 export default function LayerSidebar({
   layers,
   setLayers,
+  basemap,
+  setBasemap,
   barangays,
   onSelectBarangay,
   onResetView,
@@ -200,6 +202,55 @@ export default function LayerSidebar({
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Basemap Toggle (Street / Satellite) */}
+      <div style={{ marginTop: 14 }}>
+        <div
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
+            color: "#94a3b8",
+            marginBottom: 6,
+          }}
+        >
+          Basemap
+        </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 6,
+            background: "rgba(30, 41, 59, 0.7)",
+            padding: 4,
+            borderRadius: 8,
+            border: "1px solid rgba(51, 65, 85, 0.7)",
+          }}
+        >
+          {[
+            { id: "street", label: "Street" },
+            { id: "satellite", label: "Satellite" },
+          ].map((mode) => (
+            <button
+              key={mode.id}
+              onClick={() => setBasemap(mode.id)}
+              style={{
+                padding: "6px 8px",
+                borderRadius: 6,
+                border: "none",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+                background: basemap === mode.id ? "#0ea5e9" : "transparent",
+                color: basemap === mode.id ? "#ffffff" : "#94a3b8",
+              }}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Layer Toggles & Opacity */}
