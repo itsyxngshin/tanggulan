@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { addProtocol, removeProtocol } from "maplibre-gl";
+import { useEffect, useMemo, useRef, useState } from "react";
+import maplibregl from "maplibre-gl";
 import { Protocol } from "pmtiles";
 import MapCanvas, { Source, Layer, NavigationControl, Popup } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -7,13 +7,29 @@ import LayerSidebar from "./LayerSidebar";
 import ReportModal from "./ReportModal";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
-const NOAH_FLOOD_PMTILES = import.meta.env.VITE_NOAH_FLOOD_PMTILES || ""; // e.g. pmtiles://https://.../noah_flood_100yr.pmtiles
+const NOAH_FLOOD_PMTILES = import.meta.env.VITE_NOAH_FLOOD_PMTILES || "";
+
+// CARTO Positron via Fastly CDN (Asia-Pacific edge nodes, no API key required)
+// Alternative colorful street map: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
+const BASEMAP_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
 
 const INITIAL_VIEW = {
     longitude: 123.4439,
     latitude: 13.0289,
     zoom: 12,
 };
+
+const ALBAY_BOUNDS = [
+    [123.15, 12.80], // Southwest (Burias Pass / Albay coast)
+    [123.75, 13.30], // Northeast (Ligao / Polangui)
+];
+
+const INTERACTIVE_LAYERS = [
+    "barangay-fill",
+    "infrastructure-points",
+    "telemetry-points",
+    "report-points",
+];
 
 export default function TanggulanMap() {
     const mapRef = useRef(null);
@@ -27,7 +43,12 @@ export default function TanggulanMap() {
     const [layers, setLayers] = useState({
         boundaries: { label: "Barangay Boundaries", visible: true, hasOpacity: true, opacity: 0.15 },
         infrastructure: { label: "Critical Infrastructure", visible: true, hasOpacity: false, opacity: 1 },
-        floodHazard: { label: "UP NOAH 100-Yr Flood (PMTiles)", visible: Boolean(NOAH_FLOOD_PMTILES), hasOpacity: true, opacity: 0.55 },
+        floodHazard: {
+            label: "UP NOAH 100-Yr Flood (PMTiles)",
+            visible: Boolean(NOAH_FLOOD_PMTILES),
+            hasOpacity: true,
+            opacity: 0.55,
+        },
         telemetry: { label: "Live Weather / River Sensors", visible: true, hasOpacity: false, opacity: 1 },
         reports: { label: "Field Incident Reports", visible: true, hasOpacity: false, opacity: 1 },
     });
@@ -35,41 +56,57 @@ export default function TanggulanMap() {
     // Register PMTiles protocol once
     useEffect(() => {
         const protocol = new Protocol();
-        addProtocol("pmtiles", protocol.tile);
-        return () => removeProtocol("pmtiles");
+        maplibregl.addProtocol("pmtiles", protocol.tile);
+        return () => maplibregl.removeProtocol("pmtiles");
     }, []);
 
-    const loadAllData = async () => {
+    const loadAllData = async (signal) => {
         try {
             const [bRes, iRes, tRes, rRes] = await Promise.all([
-                fetch(`${API_BASE}/api/boundaries`),
-                fetch(`${API_BASE}/api/infrastructure`),
-                fetch(`${API_BASE}/api/telemetry`),
-                fetch(`${API_BASE}/api/reports`),
+                fetch(`${API_BASE}/api/boundaries`, { signal }),
+                fetch(`${API_BASE}/api/infrastructure`, { signal }),
+                fetch(`${API_BASE}/api/telemetry`, { signal }),
+                fetch(`${API_BASE}/api/reports`, { signal }),
             ]);
             if (bRes.ok) setBoundaries(await bRes.json());
             if (iRes.ok) setInfrastructure(await iRes.json());
             if (tRes.ok) setTelemetry(await tRes.json());
             if (rRes.ok) setReports(await rRes.json());
         } catch (err) {
-            console.error("Failed to fetch DRR layers:", err);
+            if (err.name !== "AbortError") {
+                console.error("Failed to fetch DRR layers:", err);
+            }
         }
     };
 
     useEffect(() => {
-        loadAllData();
+        const controller = new AbortController();
+        loadAllData(controller.signal);
+        return () => controller.abort();
     }, []);
 
-    const barangayList =
-        boundaries?.features?.map((f) => f.properties).sort((a, b) => a.name.localeCompare(b.name)) || [];
+    const barangayList = useMemo(
+        () =>
+            boundaries?.features
+                ?.map((f) => f.properties)
+                .sort((a, b) => a.name.localeCompare(b.name)) || [],
+        [boundaries]
+    );
 
-    const criticalCount =
-        telemetry?.features?.filter((f) => f.properties.alert_level === "CRITICAL").length || 0;
+    const criticalCount = useMemo(
+        () =>
+            telemetry?.features?.filter((f) => f.properties.alert_level === "CRITICAL").length || 0,
+        [telemetry]
+    );
 
     const handleSelectBarangay = (osmId) => {
         const target = barangayList.find((b) => String(b.osm_id) === String(osmId));
         if (target?.centroid_lon && target?.centroid_lat) {
-            mapRef.current?.flyTo({ center: [target.centroid_lon, target.centroid_lat], zoom: 14, duration: 1200 });
+            mapRef.current?.flyTo({
+                center: [target.centroid_lon, target.centroid_lat],
+                zoom: 14,
+                duration: 1200,
+            });
         }
     };
 
@@ -104,7 +141,12 @@ export default function TanggulanMap() {
                 setLayers={setLayers}
                 barangays={barangayList}
                 onSelectBarangay={handleSelectBarangay}
-                onResetView={() => mapRef.current?.flyTo({ center: [INITIAL_VIEW.longitude, INITIAL_VIEW.latitude], zoom: INITIAL_VIEW.zoom })}
+                onResetView={() =>
+                    mapRef.current?.flyTo({
+                        center: [INITIAL_VIEW.longitude, INITIAL_VIEW.latitude],
+                        zoom: INITIAL_VIEW.zoom,
+                    })
+                }
                 onOpenReportModal={() => setShowReportModal(true)}
                 apiBase={API_BASE}
                 criticalCount={criticalCount}
@@ -113,9 +155,14 @@ export default function TanggulanMap() {
             <MapCanvas
                 ref={mapRef}
                 initialViewState={INITIAL_VIEW}
+                minZoom={10}
+                maxZoom={17}
+                maxBounds={ALBAY_BOUNDS}
+                fadeDuration={0}
+                reuseMaps
                 style={{ width: "100%", height: "100%" }}
-                mapStyle="https://tiles.openfreemap.org/styles/liberty"
-                interactiveLayerIds={["barangay-fill", "infrastructure-points", "telemetry-points", "report-points"]}
+                mapStyle={BASEMAP_STYLE}
+                interactiveLayerIds={INTERACTIVE_LAYERS}
                 onClick={handleMapClick}
             >
                 <NavigationControl position="top-right" />
@@ -128,7 +175,11 @@ export default function TanggulanMap() {
                             type="fill"
                             paint={{ "fill-color": "#0ea5e9", "fill-opacity": layers.boundaries.opacity }}
                         />
-                        <Layer id="barangay-outline" type="line" paint={{ "line-color": "#0369a1", "line-width": 1.5 }} />
+                        <Layer
+                            id="barangay-outline"
+                            type="line"
+                            paint={{ "line-color": "#0369a1", "line-width": 1.5 }}
+                        />
                     </Source>
                 )}
 
@@ -140,7 +191,14 @@ export default function TanggulanMap() {
                             type="fill"
                             source-layer="flood_100yr"
                             paint={{
-                                "fill-color": ["match", ["get", "Var"], 1, "#fde047", 2, "#f97316", 3, "#dc2626", "#38bdf8"],
+                                "fill-color": [
+                                    "match",
+                                    ["get", "Var"],
+                                    1, "#fde047",
+                                    2, "#f97316",
+                                    3, "#dc2626",
+                                    "#38bdf8",
+                                ],
                                 "fill-opacity": layers.floodHazard.opacity,
                             }}
                         />
@@ -153,7 +211,12 @@ export default function TanggulanMap() {
                         <Layer
                             id="infrastructure-points"
                             type="circle"
-                            paint={{ "circle-radius": 6, "circle-color": "#2563eb", "circle-stroke-width": 1.5, "circle-stroke-color": "#fff" }}
+                            paint={{
+                                "circle-radius": 6,
+                                "circle-color": "#2563eb",
+                                "circle-stroke-width": 1.5,
+                                "circle-stroke-color": "#ffffff",
+                            }}
                         />
                     </Source>
                 )}
@@ -174,7 +237,7 @@ export default function TanggulanMap() {
                                     "#10b981",
                                 ],
                                 "circle-stroke-width": 2,
-                                "circle-stroke-color": "#fff",
+                                "circle-stroke-color": "#ffffff",
                             }}
                         />
                     </Source>
@@ -196,7 +259,7 @@ export default function TanggulanMap() {
                                     "#ec4899",
                                 ],
                                 "circle-stroke-width": 2,
-                                "circle-stroke-color": "#fff",
+                                "circle-stroke-color": "#ffffff",
                             }}
                         />
                     </Source>
@@ -237,10 +300,16 @@ export default function TanggulanMap() {
                                     <div>By: {popupInfo.properties.reporter_name}</div>
                                     <div>Depth: {popupInfo.properties.flood_depth_m} m</div>
                                     <div>Status: <b>{popupInfo.properties.validation_status}</b></div>
-                                    {popupInfo.properties.description && <p style={{ margin: "4px 0" }}>{popupInfo.properties.description}</p>}
+                                    {popupInfo.properties.description && (
+                                        <p style={{ margin: "4px 0" }}>{popupInfo.properties.description}</p>
+                                    )}
                                     <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                                        <button onClick={() => validateReport(popupInfo.properties.id, "VERIFIED")}>Verify</button>
-                                        <button onClick={() => validateReport(popupInfo.properties.id, "DISMISSED")}>Dismiss</button>
+                                        <button onClick={() => validateReport(popupInfo.properties.id, "VERIFIED")}>
+                                            Verify
+                                        </button>
+                                        <button onClick={() => validateReport(popupInfo.properties.id, "DISMISSED")}>
+                                            Dismiss
+                                        </button>
                                     </div>
                                 </>
                             )}
@@ -253,7 +322,7 @@ export default function TanggulanMap() {
                 <ReportModal
                     apiBase={API_BASE}
                     onClose={() => setShowReportModal(false)}
-                    onSubmitted={loadAllData}
+                    onSubmitted={() => loadAllData()}
                 />
             )}
         </div>
