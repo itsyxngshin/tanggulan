@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Map, { Source, Layer, NavigationControl } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 const boundaryFillLayer = {
     id: "barangay-fill",
