@@ -139,7 +139,9 @@ def get_localized_hazards():
                         'hazard_type', hazard_type,
                         'risk_level', risk_level,
                         'radius_m', radius_m,
-                        'notes', notes
+                        'notes', notes,
+                        'center_lon', ROUND(extensions.ST_X(geom)::numeric, 6),
+                        'center_lat', ROUND(extensions.ST_Y(geom)::numeric, 6)
                     )
                 )
             ), '[]'::jsonb)
@@ -148,7 +150,6 @@ def get_localized_hazards():
     """)
     with engine.connect() as conn:
         return conn.execute(sql).scalar()
-
 
 @app.post("/api/hazards")
 def create_localized_hazard(hazard: LocalizedHazardCreate):

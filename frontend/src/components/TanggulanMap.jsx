@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import MapCanvas, { Source, Layer, NavigationControl, Popup } from "react-map-gl/maplibre";
+import MapCanvas, { Source, Layer, NavigationControl, Popup, Marker } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import LayerSidebar from "./LayerSidebar";
 import ReportModal from "./ReportModal";
+import HazardModal from "./HazardModal";
+import ManagementPortal from "./ManagementPortal";
+import { HAZARD_META, HazardIcon } from "./HazardIcons";
 
 setWorkerUrl(workerUrl);
 
@@ -68,11 +71,17 @@ export default function TanggulanMap() {
     const [telemetry, setTelemetry] = useState(null);
     const [reports, setReports] = useState(null);
     const [popupInfo, setPopupInfo] = useState(null);
+
+    // Modals & Pinpoint Mode ('report' | 'hazard' | null)
+    const [pickMode, setPickMode] = useState(null);
+    const [pickedLocation, setPickedLocation] = useState(null);
     const [showReportModal, setShowReportModal] = useState(false);
+    const [showHazardModal, setShowHazardModal] = useState(false);
+    const [showPortal, setShowPortal] = useState(false);
 
     const [layers, setLayers] = useState({
         boundaries: { label: "Barangay Boundaries", visible: true, hasOpacity: true, opacity: 0.14 },
-        localizedHazards: { label: "Localized Hazard Zones", visible: true, hasOpacity: true, opacity: 0.45 },
+        localizedHazards: { label: "Localized Hazard Zones", visible: true, hasOpacity: true, opacity: 0.35 },
         infrastructure: { label: "Critical Infrastructure", visible: true, hasOpacity: false, opacity: 1 },
         telemetry: { label: "Live Weather / River Sensors", visible: true, hasOpacity: false, opacity: 1 },
         reports: { label: "Field Incident Reports", visible: true, hasOpacity: false, opacity: 1 },
@@ -125,9 +134,7 @@ export default function TanggulanMap() {
                         type: "Point",
                         coordinates: [Number(f.properties.centroid_lon), Number(f.properties.centroid_lat)],
                     },
-                    properties: {
-                        name: f.properties.name,
-                    },
+                    properties: { name: f.properties.name },
                 })),
         };
     }, [boundaries]);
@@ -137,8 +144,17 @@ export default function TanggulanMap() {
         [telemetry]
     );
 
-    const handleSelectBarangay = (osmId) => {
-        const target = barangayList.find((b) => String(b.osm_id) === String(osmId));
+    const pendingReportCount = useMemo(
+        () => reports?.features?.filter((f) => f.properties.validation_status === "PENDING").length || 0,
+        [reports]
+    );
+
+    const handleSelectBarangay = (osmIdOrName) => {
+        const target = barangayList.find(
+            (b) =>
+                String(b.osm_id) === String(osmIdOrName) ||
+                b.name.toLowerCase() === String(osmIdOrName).toLowerCase()
+        );
         if (target?.centroid_lon && target?.centroid_lat) {
             mapRef.current?.flyTo({
                 center: [target.centroid_lon, target.centroid_lat],
@@ -148,7 +164,23 @@ export default function TanggulanMap() {
         }
     };
 
+    const handleFocusLocation = (lon, lat, layerId, properties) => {
+        mapRef.current?.flyTo({ center: [lon, lat], zoom: 15, duration: 1100 });
+        setPopupInfo({ longitude: lon, latitude: lat, layerId, properties });
+    };
+
     const handleMapClick = (event) => {
+        // If Pinpoint Mode is active, drop the marker & detect clicked barangay
+        if (pickMode) {
+            const brgyFeature = event.features?.find((f) => f.layer.id === "barangay-fill");
+            setPickedLocation({
+                lat: event.lngLat.lat,
+                lon: event.lngLat.lng,
+                barangay: brgyFeature?.properties?.name || pickedLocation?.barangay || "",
+            });
+            return;
+        }
+
         const feature = event.features?.[0];
         if (!feature) {
             setPopupInfo(null);
@@ -160,6 +192,12 @@ export default function TanggulanMap() {
             layerId: feature.layer.id,
             properties: feature.properties,
         });
+    };
+
+    const confirmPickedLocation = () => {
+        if (pickMode === "report") setShowReportModal(true);
+        if (pickMode === "hazard") setShowHazardModal(true);
+        setPickMode(null);
     };
 
     const validateReport = async (id, status) => {
@@ -187,10 +225,88 @@ export default function TanggulanMap() {
                         zoom: INITIAL_VIEW.zoom,
                     })
                 }
-                onOpenReportModal={() => setShowReportModal(true)}
+                onStartReportPin={() => {
+                    setPopupInfo(null);
+                    setPickMode("report");
+                }}
+                onStartHazardPin={() => {
+                    setPopupInfo(null);
+                    setPickMode("hazard");
+                }}
+                onOpenPortal={() => setShowPortal(true)}
+                pendingReportCount={pendingReportCount}
                 apiBase={API_BASE}
                 criticalCount={criticalCount}
             />
+
+            {/* Floating Pinpoint Banner */}
+            {pickMode && (
+                <div
+                    style={{
+                        position: "absolute",
+                        top: 14,
+                        left: "50%",
+                        transform: "translateX(-50%)",
+                        zIndex: 35,
+                        background: "rgba(15, 23, 42, 0.94)",
+                        backdropFilter: "blur(10px)",
+                        color: "#f8fafc",
+                        padding: "10px 16px",
+                        borderRadius: 12,
+                        border: `1.5px solid ${pickMode === "hazard" ? "#f97316" : "#0ea5e9"}`,
+                        boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        flexWrap: "wrap",
+                        fontFamily: "system-ui, -apple-system, sans-serif",
+                        fontSize: 13,
+                    }}
+                >
+                    <span>
+                        {pickedLocation
+                            ? `Pinned: ${pickedLocation.lat.toFixed(5)}, ${pickedLocation.lon.toFixed(5)}${pickedLocation.barangay ? ` (Brgy. ${pickedLocation.barangay})` : ""
+                            }`
+                            : `Click on the map to pinpoint the ${pickMode === "hazard" ? "hazard zone" : "incident"} location`}
+                    </span>
+                    <div style={{ display: "flex", gap: 6 }}>
+                        {pickedLocation && (
+                            <button
+                                onClick={confirmPickedLocation}
+                                style={{
+                                    padding: "6px 12px",
+                                    borderRadius: 7,
+                                    border: "none",
+                                    background: pickMode === "hazard" ? "#f97316" : "#0ea5e9",
+                                    color: "#fff",
+                                    fontWeight: 700,
+                                    fontSize: 12,
+                                    cursor: "pointer",
+                                }}
+                            >
+                                Confirm Pin
+                            </button>
+                        )}
+                        <button
+                            onClick={() => {
+                                setPickMode(null);
+                                setPickedLocation(null);
+                            }}
+                            style={{
+                                padding: "6px 10px",
+                                borderRadius: 7,
+                                border: "none",
+                                background: "#334155",
+                                color: "#e2e8f0",
+                                fontSize: 12,
+                                cursor: "pointer",
+                            }}
+                        >
+                            Cancel
+                        </button>
+                    </div>
+                </div>
+            )}
 
             <MapCanvas
                 ref={mapRef}
@@ -199,6 +315,7 @@ export default function TanggulanMap() {
                 maxZoom={17}
                 maxBounds={ALBAY_BOUNDS}
                 fadeDuration={0}
+                cursor={pickMode ? "crosshair" : "grab"}
                 style={{ width: "100%", height: "100%" }}
                 mapStyle={BASEMAP_STYLES[basemap]}
                 interactiveLayerIds={INTERACTIVE_LAYERS}
@@ -206,29 +323,23 @@ export default function TanggulanMap() {
             >
                 <NavigationControl position="top-right" />
 
-                {/* Module 1: Official PSA/NAMRIA Pio Duran Barangay Boundaries */}
+                {/* Official PSA/NAMRIA Pio Duran Barangay Boundaries */}
                 {boundaries && layers.boundaries.visible && (
                     <Source id="pio-duran-boundaries" type="geojson" data={boundaries}>
                         <Layer
                             id="barangay-fill"
                             type="fill"
-                            paint={{
-                                "fill-color": "#0ea5e9",
-                                "fill-opacity": layers.boundaries.opacity,
-                            }}
+                            paint={{ "fill-color": "#0ea5e9", "fill-opacity": layers.boundaries.opacity }}
                         />
                         <Layer
                             id="barangay-outline"
                             type="line"
-                            paint={{
-                                "line-color": isDark ? "#38bdf8" : "#0369a1",
-                                "line-width": 1.8,
-                            }}
+                            paint={{ "line-color": isDark ? "#38bdf8" : "#0369a1", "line-width": 1.8 }}
                         />
                     </Source>
                 )}
 
-                {/* Permanent Barangay Nameplates (visible when zoomed into vicinity) */}
+                {/* Permanent Barangay Nameplates */}
                 {barangayLabels && layers.boundaries.visible && (
                     <Source id="barangay-label-points" type="geojson" data={barangayLabels}>
                         <Layer
@@ -254,7 +365,7 @@ export default function TanggulanMap() {
                     </Source>
                 )}
 
-                {/* Module 2: Localized Pio Duran Hazard Zones */}
+                {/* Localized Pio Duran Hazard Zones (Polygons) */}
                 {hazards && layers.localizedHazards.visible && (
                     <Source id="localized-hazards" type="geojson" data={hazards}>
                         <Layer
@@ -290,7 +401,92 @@ export default function TanggulanMap() {
                     </Source>
                 )}
 
-                {/* Module 1: Color-Coded Critical Infrastructure + Labels */}
+                {/* Custom Hazard Logo Markers at Center of Each Hazard Zone */}
+                {hazards &&
+                    layers.localizedHazards.visible &&
+                    hazards.features.map((feat) => {
+                        const p = feat.properties;
+                        if (!p.center_lon || !p.center_lat) return null;
+                        const meta = HAZARD_META[p.hazard_type] || HAZARD_META.flood;
+                        return (
+                            <Marker
+                                key={`hz-${p.id}`}
+                                longitude={Number(p.center_lon)}
+                                latitude={Number(p.center_lat)}
+                                anchor="center"
+                                onClick={(e) => {
+                                    e.originalEvent.stopPropagation();
+                                    setPopupInfo({
+                                        longitude: Number(p.center_lon),
+                                        latitude: Number(p.center_lat),
+                                        layerId: "localized-hazard-fill",
+                                        properties: p,
+                                    });
+                                }}
+                            >
+                                <div
+                                    title={`${p.title} (${meta.label})`}
+                                    style={{
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: "50%",
+                                        background: meta.color,
+                                        border: "2px solid #ffffff",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        boxShadow: "0 3px 10px rgba(0,0,0,0.45)",
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    <HazardIcon type={p.hazard_type} size={14} />
+                                </div>
+                            </Marker>
+                        );
+                    })}
+
+                {/* Draggable Pinpoint Marker when Placing a Report or Hazard */}
+                {pickMode && pickedLocation && (
+                    <Marker
+                        longitude={pickedLocation.lon}
+                        latitude={pickedLocation.lat}
+                        anchor="bottom"
+                        draggable
+                        onDragEnd={(e) =>
+                            setPickedLocation((prev) => ({
+                                ...prev,
+                                lat: e.lngLat.lat,
+                                lon: e.lngLat.lng,
+                            }))
+                        }
+                    >
+                        <div
+                            style={{
+                                width: 30,
+                                height: 30,
+                                borderRadius: "50% 50% 50% 0",
+                                transform: "rotate(-45deg)",
+                                background: pickMode === "hazard" ? "#f97316" : "#0ea5e9",
+                                border: "3px solid #ffffff",
+                                boxShadow: "0 4px 14px rgba(0,0,0,0.5)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                            }}
+                        >
+                            <div
+                                style={{
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: "50%",
+                                    background: "#ffffff",
+                                }}
+                            />
+                        </div>
+                    </Marker>
+                )}
+
+                {/* Critical Infrastructure */}
                 {infrastructure && layers.infrastructure.visible && (
                     <Source id="pio-duran-infrastructure" type="geojson" data={infrastructure}>
                         <Layer
@@ -332,7 +528,7 @@ export default function TanggulanMap() {
                     </Source>
                 )}
 
-                {/* Module 3: Live Weather & River Sensors with Halo */}
+                {/* Live Telemetry Sensors */}
                 {telemetry && layers.telemetry.visible && (
                     <Source id="telemetry-sensors" type="geojson" data={telemetry}>
                         <Layer
@@ -369,22 +565,22 @@ export default function TanggulanMap() {
                     </Source>
                 )}
 
-                {/* Module 4: Field Incident Reports */}
+                {/* Field Incident Reports */}
                 {reports && layers.reports.visible && (
                     <Source id="field-reports" type="geojson" data={reports}>
                         <Layer
                             id="report-points"
                             type="circle"
                             paint={{
-                                "circle-radius": 7.5,
+                                "circle-radius": 8,
                                 "circle-color": [
                                     "match",
                                     ["get", "validation_status"],
-                                    "VERIFIED", "#7c3aed",
+                                    "VERIFIED", "#10b981",
                                     "DISMISSED", "#64748b",
                                     "#ec4899",
                                 ],
-                                "circle-stroke-width": 2,
+                                "circle-stroke-width": 2.5,
                                 "circle-stroke-color": "#ffffff",
                             }}
                         />
@@ -399,7 +595,7 @@ export default function TanggulanMap() {
                         anchor="bottom"
                         onClose={() => setPopupInfo(null)}
                     >
-                        <div style={{ fontSize: 12.5, color: "#f8fafc", minWidth: 185, maxWidth: 245 }}>
+                        <div style={{ fontSize: 12.5, color: "#f8fafc", minWidth: 190, maxWidth: 250 }}>
                             {popupInfo.layerId === "barangay-fill" && (
                                 <>
                                     <div style={{ fontSize: 10, textTransform: "uppercase", color: "#38bdf8", fontWeight: 700 }}>
@@ -408,16 +604,15 @@ export default function TanggulanMap() {
                                     <div style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
                                         {popupInfo.properties.name}
                                     </div>
-                                    <div style={{ color: "#94a3b8", marginTop: 4 }}>
-                                        Pio Duran, Albay
-                                    </div>
+                                    <div style={{ color: "#94a3b8", marginTop: 4 }}>Pio Duran, Albay</div>
                                 </>
                             )}
 
                             {popupInfo.layerId === "localized-hazard-fill" && (
                                 <>
                                     <div style={{ fontSize: 10, textTransform: "uppercase", color: "#fb923c", fontWeight: 700 }}>
-                                        {popupInfo.properties.hazard_type.replace("_", " ")} • {popupInfo.properties.risk_level} RISK
+                                        {(HAZARD_META[popupInfo.properties.hazard_type]?.label || popupInfo.properties.hazard_type)} •{" "}
+                                        {popupInfo.properties.risk_level} RISK
                                     </div>
                                     <div style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
                                         {popupInfo.properties.title}
@@ -448,9 +643,7 @@ export default function TanggulanMap() {
                                     >
                                         {popupInfo.properties.amenity_type}
                                     </span>
-                                    <div style={{ fontSize: 14, fontWeight: 700 }}>
-                                        {popupInfo.properties.name}
-                                    </div>
+                                    <div style={{ fontSize: 14, fontWeight: 700 }}>{popupInfo.properties.name}</div>
                                 </>
                             )}
 
@@ -473,14 +666,19 @@ export default function TanggulanMap() {
                             {popupInfo.layerId === "report-points" && (
                                 <>
                                     <div style={{ fontSize: 10, textTransform: "uppercase", color: "#f472b6", fontWeight: 700 }}>
-                                        {popupInfo.properties.hazard_type} Report
+                                        {HAZARD_META[popupInfo.properties.hazard_type]?.label || popupInfo.properties.hazard_type} Report
                                     </div>
                                     <div style={{ fontSize: 13.5, fontWeight: 700, marginTop: 2 }}>
                                         Reported by {popupInfo.properties.reporter_name}
                                     </div>
                                     <div style={{ color: "#cbd5e1", marginTop: 4 }}>
-                                        Depth: {popupInfo.properties.flood_depth_m} m • <b>{popupInfo.properties.validation_status}</b>
+                                        Brgy. {popupInfo.properties.barangay || "Unspecified"} • <b>{popupInfo.properties.validation_status}</b>
                                     </div>
+                                    {Number(popupInfo.properties.flood_depth_m) > 0 && (
+                                        <div style={{ color: "#cbd5e1", marginTop: 2 }}>
+                                            Depth: {popupInfo.properties.flood_depth_m} m
+                                        </div>
+                                    )}
                                     {popupInfo.properties.description && (
                                         <p style={{ margin: "6px 0", color: "#94a3b8" }}>{popupInfo.properties.description}</p>
                                     )}
@@ -532,11 +730,57 @@ export default function TanggulanMap() {
                 )}
             </MapCanvas>
 
+            {/* Modals & Management Portal */}
             {showReportModal && (
                 <ReportModal
                     apiBase={API_BASE}
-                    onClose={() => setShowReportModal(false)}
-                    onSubmitted={() => loadAllData()}
+                    barangays={barangayList}
+                    pickedLocation={pickedLocation}
+                    onPickOnMap={() => {
+                        setShowReportModal(false);
+                        setPickMode("report");
+                    }}
+                    onClose={() => {
+                        setShowReportModal(false);
+                        setPickedLocation(null);
+                    }}
+                    onSubmitted={() => {
+                        setPickedLocation(null);
+                        loadAllData();
+                    }}
+                />
+            )}
+
+            {showHazardModal && (
+                <HazardModal
+                    apiBase={API_BASE}
+                    barangays={barangayList}
+                    pickedLocation={pickedLocation}
+                    onPickOnMap={() => {
+                        setShowHazardModal(false);
+                        setPickMode("hazard");
+                    }}
+                    onClose={() => {
+                        setShowHazardModal(false);
+                        setPickedLocation(null);
+                    }}
+                    onSubmitted={() => {
+                        setPickedLocation(null);
+                        loadAllData();
+                    }}
+                />
+            )}
+
+            {showPortal && (
+                <ManagementPortal
+                    barangays={barangayList}
+                    reports={reports}
+                    hazards={hazards}
+                    apiBase={API_BASE}
+                    onClose={() => setShowPortal(false)}
+                    onValidateReport={validateReport}
+                    onFocusLocation={handleFocusLocation}
+                    onFocusBarangay={handleSelectBarangay}
                 />
             )}
         </div>

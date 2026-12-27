@@ -16,7 +16,10 @@ export default function LayerSidebar({
   barangays,
   onSelectBarangay,
   onResetView,
-  onOpenReportModal,
+  onStartReportPin,
+  onStartHazardPin,
+  onOpenPortal,
+  pendingReportCount = 0,
   apiBase,
   criticalCount,
 }) {
@@ -67,17 +70,17 @@ export default function LayerSidebar({
         }}
       >
         <span>☰ Layers & Tools</span>
-        {criticalCount > 0 && (
+        {(criticalCount > 0 || pendingReportCount > 0) && (
           <span
             style={{
-              background: "#dc2626",
+              background: criticalCount > 0 ? "#dc2626" : "#f59e0b",
               color: "#fff",
               fontSize: 11,
               padding: "2px 6px",
               borderRadius: 999,
             }}
           >
-            {criticalCount}
+            {criticalCount > 0 ? criticalCount : pendingReportCount}
           </span>
         )}
       </button>
@@ -93,7 +96,7 @@ export default function LayerSidebar({
         zIndex: 20,
         width: isMobile ? "calc(100vw - 24px)" : 300,
         maxWidth: 320,
-        maxHeight: isMobile ? "78vh" : "92vh",
+        maxHeight: isMobile ? "82vh" : "93vh",
         overflowY: "auto",
         background: "rgba(15, 23, 42, 0.88)",
         backdropFilter: "blur(12px)",
@@ -119,7 +122,6 @@ export default function LayerSidebar({
         <div style={{ display: "flex", gap: 6 }}>
           <button
             onClick={onResetView}
-            title="Reset map to Pio Duran"
             style={{
               fontSize: 11.5,
               padding: "5px 8px",
@@ -134,7 +136,6 @@ export default function LayerSidebar({
           </button>
           <button
             onClick={() => setIsOpen(false)}
-            title="Collapse sidebar"
             style={{
               fontSize: 13,
               padding: "4px 9px",
@@ -150,7 +151,6 @@ export default function LayerSidebar({
         </div>
       </div>
 
-      {/* Critical Alert Banner */}
       {criticalCount > 0 && (
         <div
           style={{
@@ -167,18 +167,9 @@ export default function LayerSidebar({
         </div>
       )}
 
-      {/* Basemap Switcher (Light / Night / Satellite) */}
+      {/* Basemap Switcher */}
       <div style={{ marginTop: 14 }}>
-        <div
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: "#94a3b8",
-            marginBottom: 6,
-          }}
-        >
+        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 6 }}>
           Basemap
         </div>
         <div
@@ -219,17 +210,7 @@ export default function LayerSidebar({
 
       {/* Barangay Quick Jump */}
       <div style={{ marginTop: 14 }}>
-        <label
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: "#94a3b8",
-            display: "block",
-            marginBottom: 6,
-          }}
-        >
+        <label style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", display: "block", marginBottom: 6 }}>
           Zoom to Barangay
         </label>
         <select
@@ -260,32 +241,23 @@ export default function LayerSidebar({
         </select>
       </div>
 
-      {/* Layer Toggles & Opacity */}
-      <div style={{ marginTop: 16 }}>
-        <div
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: "#94a3b8",
-            marginBottom: 8,
-          }}
-        >
+      {/* Layer Toggles */}
+      <div style={{ marginTop: 14 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: "#94a3b8", marginBottom: 8 }}>
           Map Layers
         </div>
         {Object.entries(layers).map(([key, cfg]) => (
           <div
             key={key}
             style={{
-              marginBottom: 8,
-              padding: "8px 10px",
+              marginBottom: 7,
+              padding: "7px 10px",
               borderRadius: 8,
               background: "rgba(30, 41, 59, 0.65)",
               border: "1px solid rgba(51, 65, 85, 0.7)",
             }}
           >
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
               <input
                 type="checkbox"
                 checked={cfg.visible}
@@ -304,7 +276,7 @@ export default function LayerSidebar({
               <span style={{ flex: 1 }}>{cfg.label}</span>
             </label>
             {cfg.visible && cfg.hasOpacity && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 5 }}>
                 <span style={{ fontSize: 10.5, color: "#94a3b8" }}>Opacity</span>
                 <input
                   type="range"
@@ -321,26 +293,81 @@ export default function LayerSidebar({
         ))}
       </div>
 
-      {/* Actions */}
+      {/* Primary Actions */}
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
         <button
           onClick={() => {
-            onOpenReportModal();
+            onStartReportPin();
             if (isMobile) setIsOpen(false);
           }}
           style={{
-            padding: "10px 12px",
+            padding: "9px 12px",
             background: "linear-gradient(135deg, #0284c7, #0ea5e9)",
             color: "#fff",
             border: "none",
             borderRadius: 8,
-            fontSize: 13,
-            fontWeight: 600,
+            fontSize: 12.5,
+            fontWeight: 700,
             cursor: "pointer",
-            boxShadow: "0 4px 12px rgba(14, 165, 233, 0.3)",
           }}
         >
-          + Submit Field Report
+          + Submit Ground-Truth Report
+        </button>
+
+        <button
+          onClick={() => {
+            onStartHazardPin();
+            if (isMobile) setIsOpen(false);
+          }}
+          style={{
+            padding: "9px 12px",
+            background: "linear-gradient(135deg, #c2410c, #f97316)",
+            color: "#fff",
+            border: "none",
+            borderRadius: 8,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          + Plot Localized Hazard Zone
+        </button>
+
+        <button
+          onClick={() => {
+            onOpenPortal();
+            if (isMobile) setIsOpen(false);
+          }}
+          style={{
+            padding: "9px 12px",
+            background: "rgba(30, 41, 59, 0.95)",
+            color: "#f8fafc",
+            border: "1px solid #38bdf8",
+            borderRadius: 8,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: "pointer",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <span>Management Portal</span>
+          {pendingReportCount > 0 && (
+            <span
+              style={{
+                background: "#f59e0b",
+                color: "#0f172a",
+                fontSize: 11,
+                fontWeight: 800,
+                padding: "1px 7px",
+                borderRadius: 999,
+              }}
+            >
+              {pendingReportCount}
+            </span>
+          )}
         </button>
 
         <div style={{ display: "flex", gap: 8 }}>
@@ -349,12 +376,12 @@ export default function LayerSidebar({
             style={{
               flex: 1,
               textAlign: "center",
-              padding: "8px",
+              padding: "7px",
               background: "rgba(51, 65, 85, 0.85)",
               color: "#e2e8f0",
               border: "1px solid rgba(148, 163, 184, 0.2)",
               borderRadius: 8,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 500,
               textDecoration: "none",
             }}
@@ -365,12 +392,12 @@ export default function LayerSidebar({
             onClick={() => window.print()}
             style={{
               flex: 1,
-              padding: "8px",
+              padding: "7px",
               background: "rgba(51, 65, 85, 0.85)",
               color: "#e2e8f0",
               border: "1px solid rgba(148, 163, 184, 0.2)",
               borderRadius: 8,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 500,
               cursor: "pointer",
             }}
